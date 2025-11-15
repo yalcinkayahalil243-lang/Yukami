@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>DragSonic</title>
+<style>
+body{margin:0;background:#222;overflow:hidden;font-family:Arial;touch-action:none;}
+#gameCanvas{background:#444;display:block;margin:auto;}
+#menu{
+    position:absolute;top:0;left:0;width:100%;height:100%;
+    background:#111;color:white;display:flex;flex-direction:column;justify-content:center;align-items:center;
+    z-index:10;
+}
+#menu button{font-size:24px;padding:12px 25px;margin-top:10px;background:#ff4444;border:none;color:white;border-radius:10px;}
+#shopPanel{
+    display:none;flex-direction:column;color:white;
+    position:absolute;top:10%;left:10%;width:80%;height:80%;background:#222;border:2px solid white;border-radius:15px;overflow:auto;padding:10px;z-index:20;
+}
+#shopPanel h3{text-align:center;}
+#shopPanel button{margin:5px;padding:5px 10px;}
+#statusBar{
+    position:absolute;top:10px;left:10px;width:250px;height:25px;border:2px solid white;border-radius:10px;
+    background:#555;color:white;text-align:center;line-height:25px;font-weight:bold;display:none;
+}
+#joystickBase,#joystickStick{
+    position:absolute;border-radius:50%;opacity:0.5;touch-action:none;display:none;
+}
+#joystickBase{width:120px;height:120px;background:#999;}
+#joystickStick{width:60px;height:60px;background:#fff;}
+</style>
+</head>
+<body>
+
+<div id="menu">
+    <h1>DRAGSONIC</h1>
+    <button onclick="openShop()">Dükkan</button>
+    <button onclick="startGame()">Oyna</button>
+</div>
+
+<div id="shopPanel">
+    <h3>Dükkan</h3>
+    <div id="shopContent"></div>
+    <button onclick="closeShop()">Kapat</button>
+</div>
+
+<div id="statusBar">Can: 100 | Kupalar: 0 | Ulti: Hazır</div>
+<canvas id="gameCanvas" width="900" height="600"></canvas>
+<div id="joystickBase"></div>
+<div id="joystickStick"></div>
+
+<script>
+// Karakterler
+let characters={
+    Shelly:{price:0, owned:true,color:"pink",hp:100,dmg:255,costumes:[]},
+    Colt:{price:0, owned:true,color:"red",hp:100,dmg:300,costumes:[]},
+    Emz:{price:200, owned:false,color:"purple",hp:120,dmg:355,costumes:[]},
+    Gale:{price:250, owned:false,color:"blue",hp:150,dmg:415,costumes:[]},
+    Poco:{price:120, owned:false,color:"green",hp:90,dmg:100,costumes:[]},
+    Frank:{price:300, owned:false,color:"brown",hp:500,dmg:800,costumes:[]},
+    Edgar:{price:25, owned:false,color:"black",hp:100,dmg:75,costumes:[{name:"Kostüm",color:"whiteblack",bonusDmg:150,price:45}]},
+    Kenji:{price:55, owned:false,color:"yellow",hp:3500,dmg:500,costumes:[]}
+};
+
+// Oyuncu
+let player={x:0,y:0,size:30,speed:2,color:"cyan",hp:100,character:"Shelly",ultiReady:true};
+let bullets=[];
+let enemies=[];
+let cups=0;
+let kills=0;
+let gameActive=false;
+
+const canvas=document.getElementById("gameCanvas");
+const ctx=canvas.getContext("2d");
+
+// Başlat
+function startGame(){
+    menu.style.display="none";
+    statusBar.style.display="block";
+    // Oyuncu ayarları
+    player.x = canvas.width/2 - player.size/2;
+    player.y = canvas.height/2 - player.size/2;
+    player.hp = characters[player.character].hp;
+    player.dmg = characters[player.character].dmg;
+    player.color = characters[player.character].color;
+
+    bullets=[];
+    enemies=[];
+    kills=0;
+    player.ultiReady = true;
+    gameActive = true;
+
+    // Düşmanları başlat
+    enemies=[];
+    for(let i=0;i<5;i++) spawnSingleEnemy();
+
+    gameLoop();
+}
+
+// Dükkan
+function openShop(){ shopPanel.style.display="flex"; updateShop(); }
+function closeShop(){ shopPanel.style.display="none"; }
+
+function updateShop(){
+    shopContent.innerHTML="";
+    for(let name in characters){
+        let c=characters[name];
+        let btn=document.createElement("button");
+        btn.innerText=name+" ("+c.price+" Kupa)";
+        btn.onclick=function(){buyCharacter(name)};
+        shopContent.appendChild(btn);
+        c.costumes.forEach(cost=>{
+            let kostBtn=document.createElement("button");
+            kostBtn.innerText=name+" Kostüm: "+cost.name+" ("+cost.price+" Kupa)";
+            kostBtn.onclick=function(){buyCostume(name,cost)};
+            shopContent.appendChild(kostBtn);
+        });
+    }
+}
+
+function buyCharacter(name){
+    let c=characters[name];
+    if(!c.owned && cups>=c.price){ c.owned=true; cups-=c.price; alert(name+" karakterini aldın!"); }
+    else if(c.owned){ alert(name+" zaten sende var!"); }
+    else{ alert("Kupaların yetmiyor!"); }
+}
+
+function buyCostume(name,cost){
+    if(player.character!==name){ alert("Önce karakteri seçmelisin!"); return; }
+    if(cups>=cost.price){ player.color=cost.color.includes("whiteblack")?"black":"cyan"; player.dmg+=cost.bonusDmg; cups-=cost.price; alert(name+" kostümünü aldın! Hasar +" + cost.bonusDmg); }
+    else alert("Kupaların yetmiyor!");
+}
+
+// Dokunmatik joystick ve ateş
+let joyActive=false,joyID=null,base=document.getElementById("joystickBase"),stick=document.getElementById("joystickStick"),joyX=0,joyY=0;
+document.addEventListener("touchstart",e=>{
+    if(!joyActive){
+        let t=e.touches[0];
+        joyActive=true; joyID=t.identifier;
+        joyX=t.clientX; joyY=t.clientY;
+        base.style.left=(t.clientX-60)+"px"; base.style.top=(t.clientY-60)+"px";
+        stick.style.left=(t.clientX-30)+"px"; stick.style.top=(t.clientY-30)+"px";
+        base.style.display="block"; stick.style.display="block";
+        // Ateş
+        let dx=t.clientX-(player.x+player.size/2);
+        let dy=t.clientY-(player.y+player.size/2);
+        let dist=Math.sqrt(dx*dx+dy*dy);
+        bullets.push({x:player.x+player.size/2,y:player.y+player.size/2,dx:dx/dist*5,dy:dy/dist*5,size:5});
+    }
+});
+document.addEventListener("touchmove",e=>{
+    for(let t of e.touches){ if(t.identifier===joyID){ let dx=t.clientX-joyX; let dy=t.clientY-joyY; let dist=Math.sqrt(dx*dx+dy*dy); let maxDist=50; if(dist>maxDist){ dx=dx/dist*maxDist; dy=dy/dist*maxDist; } stick.style.left=(joyX+dx-30)+"px"; stick.style.top=(joyY+dy-30)+"px"; player.x+=dx*0.05*player.speed; player.y+=dy*0.05*player.speed; } }});
+document.addEventListener("touchend",e=>{ joyActive=false; base.style.display="none"; stick.style.display="none"; });
+
+// Ulti atma (ekrana çift dokununca)
+canvas.addEventListener("dblclick",()=>{
+    if(player.ultiReady){
+        enemies.forEach(e=>{e.hp-=player.dmg*2;});
+        player.ultiReady=false;
+        setTimeout(()=>{player.ultiReady=true;},10000);
+    }
+});
+
+// Düşman
+function spawnSingleEnemy(){
+    enemies.push({
+        x: Math.random()*(canvas.width-40)+20,
+        y: Math.random()*(canvas.height/2),
+        size:30,
+        color:"red",
+        hp:100,
+        damage: Math.floor(Math.random()*30)+20
+    });
+}
+
+// Spawn aralığı
+setInterval(()=>{ if(gameActive) spawnSingleEnemy(); },2000);
+
+// Güncelle
+function update(){
+    if(!gameActive) return;
+
+    if(player.x<0)player.x=0; if(player.y<0)player.y=0;
+    if(player.x>canvas.width-player.size)player.x=canvas.width-player.size;
+    if(player.y>canvas.height-player.size)player.y=canvas.height-player.size;
+
+    bullets.forEach(b=>{b.x+=b.dx;b.y+=b.dy;});
+    bullets=bullets.filter(b=>b.x>0 && b.x<canvas.width && b.y>0 && b.y<canvas.height);
+
+    bullets.forEach(b=>{
+        enemies.forEach(e=>{
+            if(Math.hypot(b.x-(e.x+e.size/2),b.y-(e.y+e.size/2))<e.size){
+                e.hp-=player.dmg;
+                b.hit=true;
+                if(e.hp<=0){ cups+=10; kills++; }
+            }
+        });
+    });
+    bullets=bullets.filter(b=>!b.hit);
+
+    enemies.forEach(e=>{
+        e.y+=0.5; // düşman hareket hızı
+        if(Math.hypot((player.x+player.size/2)-(e.x+e.size/2),(player.y+player.size/2)-(e.y+e.size/2))<e.size){
+            player.hp-=e.damage;
+            e.hp=0;
+        }
+    });
+    enemies=enemies.filter(e=>e.hp>0);
+
+    statusBar.innerText="Can: "+player.hp+" | Kupalar: "+cups+" | Ulti: "+(player.ultiReady?"Hazır":"Bekle");
+
+    if(kills>=10){
+        cups+=15;
+        gameActive=false;
+        alert("10 düşmanı öldürdün! +15 kupa kazandın.");
+        menu.style.display="flex";
+        statusBar.style.display="none";
+    }
+
+    if(player.hp<=0){
+        gameActive=false;
+        alert("Öldün! Oyun bitti.");
+        menu.style.display="flex";
+        statusBar.style.display="none";
+    }
+}
+
+// Çizim
+function draw(){
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+    ctx.fillStyle = player.color;
+    ctx.fillRect(player.x, player.y, player.size, player.size);
+
+    ctx.fillStyle="yellow";
+    bullets.forEach(b=>{
+        ctx.beginPath();
+        ctx.arc(b.x,b.y,b.size,0,Math.PI*2);
+        ctx.fill();
+    });
+
+    enemies.forEach(e=>{
+        ctx.fillStyle = e.color;
+        ctx.fillRect(e.x, e.y, e.size, e.size);
+    });
+}
+
+// Döngü
+function gameLoop(){ update(); draw(); if(gameActive) requestAnimationFrame(gameLoop); }
+</script>
+
+</body>
+</html>
